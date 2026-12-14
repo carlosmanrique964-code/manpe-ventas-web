@@ -322,10 +322,11 @@ function comprimir(file,max=1024){return new Promise(res=>{const r=new FileReade
 
 async function auth(body,grant){let r;try{r=await fetch(CFG.url+"/auth/v1/token?grant_type="+grant,{method:"POST",headers:{apikey:CFG.key,"Content-Type":"application/json"},body:JSON.stringify(body)})}catch(e){throw Object.assign(new Error("Sin conexión"),{red:true})}
  const j=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(j.error_description||j.msg||j.message||"Error "+r.status),{status:r.status,auth:true});
- SES={at:j.access_token,rt:j.refresh_token,exp:Date.now()+(j.expires_in||3600)*1000,uid:j.user.id,email:j.user.email};LS("mv-ses",SES);return SES}
+ SES={at:j.access_token,rt:j.refresh_token,exp:Date.now()+Math.min(j.expires_in||3600,3600)*1000-300000,uid:j.user.id,email:j.user.email};LS("mv-ses",SES);return SES}
 async function token(){if(SES.exp-Date.now()<120000){try{await auth({refresh_token:SES.rt},"refresh_token")}catch(e){if(e.auth){SES.vencida=true;LS("mv-ses",SES)}throw e}}return SES.at}
-async function api(path,opt={}){const h=Object.assign({apikey:CFG.key,Authorization:"Bearer "+await token(),"Content-Type":"application/json"},opt.headers||{});let r;
+async function api(path,opt={},otra){const h=Object.assign({apikey:CFG.key,Authorization:"Bearer "+await token(),"Content-Type":"application/json"},opt.headers||{});let r;
  try{r=await fetch(CFG.url+path,Object.assign({},opt,{headers:h}))}catch(e){throw Object.assign(new Error("Sin conexión"),{red:true})}
+ if(r.status===401&&!otra){SES.exp=0;await token();return api(path,opt,true)}
  const tx=await r.text();let j=null;try{j=tx?JSON.parse(tx):null}catch(e){}
  if(!r.ok)throw Object.assign(new Error((j&&(j.message||j.error_description||j.error))||("Error "+r.status)),{status:r.status});return j}
 async function todo(path){let out=[],i=0;for(;;){const pg=await api(path,{headers:{"Range-Unit":"items",Range:i+"-"+(i+999)}});out=out.concat(pg||[]);if(!pg||pg.length<1000)return out;i+=1000}}
@@ -334,6 +335,7 @@ const rpc=(f,arg)=>api("/rest/v1/rpc/"+f,{method:"POST",body:JSON.stringify(arg)
 async function subir(ruta,dataUrl){if(!dataUrl)return null;const[m,b64]=dataUrl.split(",");const bin=atob(b64);const u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
  const tipo=(m.match(/data:([^;]+)/)||[])[1]||"image/jpeg";let r;
  try{r=await fetch(CFG.url+"/storage/v1/object/fotos/"+ruta,{method:"POST",headers:{apikey:CFG.key,Authorization:"Bearer "+await token(),"Content-Type":tipo},body:new Blob([u8],{type:tipo})})}catch(e){throw Object.assign(new Error("Sin conexión"),{red:true})}
+ if(r.status===401&&!subir.otra){SES.exp=0;subir.otra=true;try{return await subir(ruta,dataUrl)}finally{subir.otra=false}}
  if(!r.ok){const t=await r.text();if(!/duplicate|exists|409/i.test(t))throw Object.assign(new Error("No se pudo subir la foto: "+t.slice(0,120)),{status:r.status})}return ruta}
 
 // Descarga todo lo necesario y lo deja guardado en el celular
