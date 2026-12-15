@@ -164,7 +164,7 @@ function vCliente(){const c=cliente(S.cli);const v=visitaDe(c.id);
  ${alerta(c.id)?`<div class="ok" style="background:var(--coral);color:#fff">Alerta: las últimas 2 visitas no hubo pedido (${DB.visitas.filter(x=>x.cli===c.id).slice(-2).map(x=>esc(x.motivo)).join(", ")}). Revisa con el supervisor qué ofrecerle.</div>`:""}
  ${v?`<div class="ok">Visita registrada a las ${esc(v.hora)}: ${v.tipo==="pedido"?"pedido tomado":"sin venta ("+esc(v.motivo)+")"}</div>`:""}
  <div class="grid2" style="margin-top:12px"><button class="btn" data-act="pedir">Tomar pedido</button><button class="btn warn" data-act="sinventa">Visita sin venta</button>
- <button class="btn alt" data-act="repetir" ${prev.length?"":"disabled"}>Repetir último pedido</button><button class="btn alt" data-act="mercadeo">Mercadeo y fotos</button><button class="btn alt" data-act="inventario" style="grid-column:1/-1">Inventario del punto${ultInv(c.id)?" · último "+esc(ultInv(c.id).fecha):""}</button></div>
+ <button class="btn alt" data-act="repetir" ${prev.length?"":"disabled"}>Repetir último pedido</button><button class="btn alt" data-act="mercadeo">Mercadeo y fotos</button><button class="btn alt" data-act="inventario">Inventario del punto${ultInv(c.id)?" · último "+esc(ultInv(c.id).fecha):""}</button><button class="btn alt" data-act="observacion">Observaciones${ultObs(c.id)?" · última "+esc(ultObs(c.id).fecha):""}</button></div>
  <h3 style="margin:20px 0 6px">Últimos pedidos</h3>${prev.length?prev.map(p=>`<div class="prod"><span>${esc(p.fecha)} · ${p.items.length} productos${p.fac==="facturado"?` <span class="pill">Facturado</span>`:p.fac==="por_facturar"?` <span class="pill gr">Por facturar</span>`:""}${puedeEditar(p)?`<br><button class="back" data-edped="${esc(p.id)}" style="padding:0 12px 0 0;min-height:40px">Corregir</button><button class="back" data-anped="${esc(p.id)}" style="padding:0;min-height:40px;color:var(--coral)">Anular</button>`:""}</span><span class="price">${cop(total(p.items))}</span></div>`).join(""):`<div class="sub">Aún no hay pedidos de este cliente.</div>`}</div>`;}
 
 function vPedido(){const cats=[...new Set(D.productos.map(p=>p.categoria))];if(!S.cat)S.cat=cats[0];
@@ -293,6 +293,8 @@ document.addEventListener("click",ev=>{const t=ev.target.closest("button,[data-c
   else if(a==="entregar"){const fi=$("#foto");const fo=fi&&fi.nextElementSibling.classList.contains("on")?fi.nextElementSibling.src:null;encolar({k:"entrega",lid:uid(),ped:S.ped,user:S.user,fecha:hoy(),hora:hora(),t:Date.now(),cobro:+($("#cobro").value.replace(/\D/g,""))||0,firma:S.firmo?$("#sig").toDataURL("image/png"):null,foto:fo});go("entrega")}
   else if(a==="guardarmer"){const fs=[...document.querySelectorAll("#mbody img.prev.on")].map(i=>i.src);encolar({k:"mercadeo",lid:uid(),user:S.user,cli:S.cli,fecha:hoy(),hora:hora(),t:Date.now(),fotos:fs,nota:($("#mnota")||{}).value||""});cerrar();go("cli")}
   else if(a==="inventario"){S.inv={};S.q="";go("inv")}
+  else if(a==="observacion")formObs();
+  else if(a==="guardarobs")guardarObs();
   else if(a==="guardarinv")guardarInv();
   else if(a==="cancelaredit"){S.editPed=null;S.cart={};S.q="";if(U().rol==="supervisor"){S.view="ruta";render()}else go("cli")}
   else if(a==="entrar")entrar();
@@ -341,7 +343,7 @@ async function subir(ruta,dataUrl){if(!dataUrl)return null;const[m,b64]=dataUrl.
 
 // Descarga todo lo necesario y lo deja guardado en el celular
 async function pull(){const since=new Date(Date.now()-62*864e5).toISOString();
- let[us,pr,pc,cl,pe,vi,en,ru,me,iv,dc]=await Promise.all([
+ let[us,pr,pc,cl,pe,vi,en,ru,me,iv,dc,ob]=await Promise.all([
   todo("/rest/v1/perfiles?select=id,nombre,rol,rutas,activo,usuario"),
   todo("/rest/v1/productos?select=id,codigo,nombre,categoria,iva&activo=eq.true&order=categoria,nombre"),
   todo("/rest/v1/precios?select=producto_id,lista,precio_sin_iva&order=producto_id,lista"),
@@ -352,7 +354,8 @@ async function pull(){const since=new Date(Date.now()-62*864e5).toISOString();
   opt("/rest/v1/rutas?select=id,nombre,modalidad,activa&order=id"),
   opt("/rest/v1/mercadeo?select=local_id,id,usuario_id,cliente_id,foto_url,foto2_url,nota,creado&creado=gte."+since+"&order=creado,id"),
   opt("/rest/v1/inventario_punto?select=local_id,id,usuario_id,cliente_id,items,nota,creado&creado=gte."+since+"&order=creado,id"),
-  opt("/rest/v1/clientes?select=id,descuento&descuento=gt.0")]);
+  opt("/rest/v1/clientes?select=id,descuento&descuento=gt.0"),
+  opt("/rest/v1/observaciones?select=local_id,id,usuario_id,cliente_id,nota,creado&creado=gte."+since+"&order=creado,id")]);
  if(!pe)pe=await todo("/rest/v1/pedidos?select=id,local_id,cliente_id,vendedor_id,lista_precio,estado,creado,nota,pedido_items(producto_id,cantidad,precio_unit)&creado=gte."+since+"&order=creado,id");
  const users=us.map(u=>({id:u.id,n:u.nombre,rol:u.rol==="admin"?"supervisor":u.rol,rolDB:u.rol,admin:u.rol==="admin",activo:u.activo!==false,usuario:u.usuario||"",rutas:(u.rutas||[]).map(Number)}));
  const precio={};pc.forEach(x=>{(precio[x.producto_id]=precio[x.producto_id]||[0,0,0,0,0])[x.lista-1]=+x.precio_sin_iva});
@@ -366,12 +369,13 @@ async function pull(){const since=new Date(Date.now()-62*864e5).toISOString();
  const rutas=(ru||[{id:1,nombre:"Norte",modalidad:"calle"},{id:2,nombre:"Occidente y Belén",modalidad:"calle"},{id:3,nombre:"Centro-Oriente / Poblado",modalidad:"calle"},{id:4,nombre:"Sur",modalidad:"calle"},{id:5,nombre:"Oriente antioqueño",modalidad:"calle"},{id:6,nombre:"Teléfono / WhatsApp",modalidad:"telefono"}]).filter(r=>r.activa!==false).map(r=>({id:r.id,nombre:r.nombre,mod:r.modalidad}));
  const mercadeo=(me||[]).map(m=>{const t=Date.parse(m.creado);return{id:m.local_id||"s"+m.id,user:m.usuario_id,cli:m.cliente_id,fecha:fechaDe(t),hora:horaDe(t),t,fotos:[m.foto_url,m.foto2_url].filter(Boolean),nota:m.nota||""}});
  const inv=(iv||[]).map(m=>{const t=Date.parse(m.creado);return{id:m.local_id||"s"+m.id,user:m.usuario_id,cli:m.cliente_id,fecha:fechaDe(t),hora:horaDe(t),t,items:m.items||[],nota:m.nota||""}});
- CACHE={t:Date.now(),users,rutas,D:{productos,clientes},srv:{pedidos,visitas,entregas,mercadeo,inv}};
+ const obs=(ob||[]).map(m=>{const t=Date.parse(m.creado);return{id:m.local_id||"s"+m.id,user:m.usuario_id,cli:m.cliente_id,fecha:fechaDe(t),hora:horaDe(t),t,nota:m.nota||"",obs:true,fotos:[]}});
+ CACHE={t:Date.now(),users,rutas,D:{productos,clientes},srv:{pedidos,visitas,entregas,mercadeo,inv,obs}};
  if(!LS("mv-cache",CACHE)){CACHE.srv.pedidos=pedidos.filter(p=>p.t>Date.now()-35*864e5);LS("mv-cache",CACHE)}}
 
 // Une lo del servidor con lo que aún no se ha enviado
 function rebuild(){if(!CACHE)return;USERS=CACHE.users;RUTAS={};RMOD={};(CACHE.rutas||[]).forEach(r=>{RUTAS[r.id]=r.nombre;RMOD[r.id]=r.mod});D=JSON.parse(JSON.stringify(CACHE.D));const s=JSON.parse(JSON.stringify(CACHE.srv));
- const ll=LS("mv-lleg")||{};DB={pedidos:s.pedidos,todos:s.pedidos,visitas:s.visitas,entregas:s.entregas,mercadeo:s.mercadeo||[],inv:s.inv||[],llegadas:ll.l||{},geo:ll.g||{}};COLA.forEach(aplicar);refiltrar()}
+ const ll=LS("mv-lleg")||{};DB={pedidos:s.pedidos,todos:s.pedidos,visitas:s.visitas,entregas:s.entregas,mercadeo:s.mercadeo||[],inv:s.inv||[],obs:s.obs||[],llegadas:ll.l||{},geo:ll.g||{}};COLA.forEach(aplicar);refiltrar()}
 function refiltrar(){DB.pedidos=DB.todos.filter(p=>p.estado!=="anulado")}
 function aplicar(o){const c=o.id!=null?D.clientes.find(x=>x.id===o.id):null;
  if(o.k==="visita"){DB.visitas.push({id:o.lid,cli:o.cli,user:o.user,fecha:o.fecha,hora:o.hora,ini:o.ini,fin:o.fin,tipo:o.tipo,motivo:o.motivo});
@@ -383,6 +387,7 @@ function aplicar(o){const c=o.id!=null?D.clientes.find(x=>x.id===o.id):null;
  else if(o.k==="borrar"&&c)c.eliminado=true;
  else if(o.k==="restaurar"&&c)c.eliminado=false;
  else if(o.k==="mercadeo")DB.mercadeo.push({id:o.lid,user:o.user,cli:o.cli,fecha:o.fecha||"",hora:o.hora||"",t:o.t,fotos:o.fotos||[],nota:o.nota||""});
+ else if(o.k==="obs")DB.obs.push({id:o.lid,user:o.user,cli:o.cli,fecha:o.fecha,hora:o.hora,t:o.t,nota:o.nota,obs:true,fotos:[]});
  else if(o.k==="inventario")DB.inv.push({id:o.lid,user:o.user,cli:o.cli,fecha:o.fecha,hora:o.hora,t:o.t,items:o.items,nota:o.nota||""});
  else if(o.k==="entrega"){DB.entregas.push({id:o.lid,ped:o.ped,user:o.user,fecha:o.fecha,hora:o.hora,t:o.t,cobro:o.cobro,novedad:o.novedad,firma:o.firma,foto:o.foto});const p=DB.todos.find(x=>x.id===o.ped);if(p)p.estado=o.novedad?"novedad":"entregado"}}
 function encolar(o){COLA.push(o);aplicar(o);refiltrar();save();whoBar();setTimeout(()=>sync(),50)}
@@ -405,6 +410,7 @@ async function enviarOp(o){
   if(o.obs!=null)try{await rpc("editar_pedido_obs",{p_lid:o.ped,p_obs:o.obs})}catch(e){if(e.red)throw e;console.warn("Observaciones no guardadas",e.message)}}
  else if(o.k==="anular")await rpc("anular_pedido",{p_lid:o.ped,p_motivo:o.motivo||null});
  else if(o.k==="fact")await api("/rest/v1/pedidos?"+(/^s\d+$/.test(o.ped)?"id=eq."+o.ped.slice(1):"local_id=eq."+encodeURIComponent(o.ped)),{method:"PATCH",body:JSON.stringify(Object.assign({facturacion:o.fac,factura_num:o.num||null,facturado_en:o.fac==="facturado"?new Date(o.t||Date.now()).toISOString():null},o.nota!=null?{nota_admin:o.nota}:{}))});
+ else if(o.k==="obs")await api("/rest/v1/observaciones?on_conflict=local_id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates"},body:JSON.stringify({local_id:o.lid,usuario_id:SES.uid,cliente_id:o.cli,nota:o.nota,creado:new Date(o.t).toISOString()})});
  else if(o.k==="inventario")await api("/rest/v1/inventario_punto?on_conflict=local_id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates"},body:JSON.stringify({local_id:o.lid,usuario_id:SES.uid,cliente_id:o.cli,items:o.items,nota:o.nota||null,creado:new Date(o.t).toISOString()})})}
 async function flush(){let n=0;while(COLA.length){n++;const o=COLA[0];try{await enviarOp(o)}catch(e){if(e.status&&e.status!==401&&e.status<500){FALL.push(Object.assign(o,{err:e.message}));COLA.shift();save();continue}throw e}COLA.shift();save()}return n}
 let ultimaSync=0;
@@ -454,7 +460,7 @@ function tabsBar(){return `<div class="tabs">${[["","Resumen"],["pedidos","Pedid
 // ----- Visitas e informes del día -----
 function pVisitas(){const f=S.vfecha||hoy(),uf=S.vuser||"";
  const vs=DB.visitas.filter(v=>v.fecha===f&&(!uf||v.user===uf)).sort((a,b)=>a.ini-b.ini);
- const ms=DB.mercadeo.filter(m=>m.fecha===f&&(!uf||m.user===uf));const iv=DB.inv.filter(m=>m.fecha===f&&(!uf||m.user===uf));
+ const ms=DB.mercadeo.concat(DB.obs||[]).filter(m=>m.fecha===f&&(!uf||m.user===uf));const iv=DB.inv.filter(m=>m.fecha===f&&(!uf||m.user===uf));
  const es=DB.entregas.filter(e=>e.fecha===f&&(!uf||e.user===uf)).sort((a,b)=>(a.t||0)-(b.t||0));
  const ped=v=>DB.pedidos.find(p=>p.cli===v.cli&&p.user===v.user&&p.fecha===v.fecha&&Math.abs((p.t||0)-v.fin)<5000)||(v.tipo==="pedido"?DB.pedidos.find(p=>p.cli===v.cli&&p.user===v.user&&p.fecha===v.fecha):null);
  const tot=vs.reduce((s,v)=>{const p=v.tipo==="pedido"&&ped(v);return s+(p?total(p.items):0)},0);
@@ -470,14 +476,14 @@ function pVisitas(){const f=S.vfecha||hoy(),uf=S.vuser||"";
 function eventoHTML(v,p,mm,ii,conCliente=true){const cli=v?v.cli:(mm[0]||ii[0]).cli;const c=cliente(cli);const who=v?v.user:(mm[0]||ii[0]).user;
  const cab=v?`<span class="t">${hm(v.ini)}–${hm(v.fin)}</span> <span class="sub">(${dur(v.fin-v.ini)})</span>`:`<span class="t">${esc((mm[0]||ii[0]).hora)}</span>`;
  return `<div class="ev"><div class="row sp" style="flex-wrap:wrap;gap:6px"><span>${conCliente?"":esc((v||mm[0]||ii[0]).fecha)+" · "}${cab}${conCliente?` · <button class="back" data-hcli="${cli}" style="padding:0;min-height:0">${esc(c.nombre)}</button>`:""} · <span class="sub">${esc(nomU(who))}</span></span>
- ${v?(v.tipo==="pedido"?`<span class="pill">Pedido ${p?cop(total(p.items)):""}</span>`:`<span class="pill no">Sin venta: ${esc(v.motivo||"")}</span>`):`<span class="pill gr">Solo mercadeo / inventario</span>`}</div>
+ ${v?(v.tipo==="pedido"?`<span class="pill">Pedido ${p?cop(total(p.items)):""}</span>`:`<span class="pill no">Sin venta: ${esc(v.motivo||"")}</span>`):`<span class="pill gr">Sin pedido: mercadeo, inventario u observación</span>`}</div>
  ${p?`<div class="sub" style="margin-top:4px">${p.items.map(i=>`${i.q} × ${esc((prod(i.id)||{}).nombre||"")}`).join(" · ")} · lista ${p.lista}${p.obs?` · <b>Obs.:</b> ${esc(p.obs)}`:""}</div>`:""}
- ${mm.map(m=>`<div style="margin-top:6px"><b>Mercadeo</b>${m.nota?`: ${esc(m.nota)}`:""}<div class="thumbs">${m.fotos.map((x,i)=>img(x,"Foto "+(i+1))).join("")}</div></div>`).join("")}
+ ${mm.map(m=>`<div style="margin-top:6px"><b>${m.obs?"Observación":"Mercadeo"}</b>${m.nota?`: ${esc(m.nota)}`:""}<div class="thumbs">${m.fotos.map((x,i)=>img(x,"Foto "+(i+1))).join("")}</div></div>`).join("")}
  ${ii.map(m=>`<div style="margin-top:6px"><b>Inventario en el punto</b>: ${m.items.filter(i=>i.q>0).map(i=>`${i.q} × ${esc((prod(i.id)||{}).nombre||"")}`).join(" · ")||"sin producto"}${m.nota?` · ${esc(m.nota)}`:""}</div>`).join("")}</div>`}
 
 // ----- Historial de un cliente -----
 function pCliente(){const c=cliente(S.hcli);const vs=DB.visitas.filter(v=>v.cli===c.id).sort((a,b)=>b.ini-a.ini);
- const ms=DB.mercadeo.filter(m=>m.cli===c.id),iv=DB.inv.filter(m=>m.cli===c.id);const usados=new Set();
+ const ms=DB.mercadeo.concat(DB.obs||[]).filter(m=>m.cli===c.id),iv=DB.inv.filter(m=>m.cli===c.id);const usados=new Set();
  const ps=DB.pedidos.filter(p=>p.cli===c.id);const tot30=ps.filter(p=>p.t>Date.now()-30*864e5).reduce((s,p)=>s+total(p.items),0);
  const filas=vs.map(v=>{const p=v.tipo==="pedido"?ps.find(x=>x.user===v.user&&x.fecha===v.fecha):null;const mm=ms.filter(m=>m.user===v.user&&m.fecha===v.fecha);const ii=iv.filter(m=>m.user===v.user&&m.fecha===v.fecha);mm.forEach(m=>usados.add(m.id));ii.forEach(m=>usados.add(m.id));return eventoHTML(v,p,mm,ii,false)});
  const sueltos=ms.filter(m=>!usados.has(m.id)).map(m=>eventoHTML(null,null,[m],[],false)).concat(iv.filter(m=>!usados.has(m.id)).map(m=>eventoHTML(null,null,[],[m],false)));
@@ -549,6 +555,15 @@ function panelClick(d,t){
   else{if(!(num>0)||RUTAS[num]){$("#uerr").textContent="Ese número de ruta ya existe o no es válido.";return true}adminOp(()=>api("/rest/v1/rutas",{method:"POST",body:JSON.stringify({id:num,nombre:n,modalidad:m,frecuencia_dias:15})}),"Ruta "+num+" creada")}}
  return true}
 
+// ----- Observaciones del vendedor sobre el cliente (con o sin pedido) -----
+const ultObs=cli=>(DB.obs||[]).filter(x=>x.cli===cli).sort((a,b)=>a.t-b.t).pop();
+function formObs(){const c=cliente(S.cli);const prev=(DB.obs||[]).filter(x=>x.cli===c.id).sort((a,b)=>b.t-a.t).slice(0,3);
+ modal(`<h3>Observaciones · ${esc(c.nombre)}</h3><textarea id="onota" rows="4" placeholder="Descuento adicional, promoción, aniversario, reclamo, cambio de horario…"></textarea>
+ ${prev.length?`<div class="sub" style="margin-top:8px">Anteriores:<br>${prev.map(o=>`${esc(o.fecha)} · ${esc(nomU(o.user))}: ${esc(o.nota)}`).join("<br>")}</div>`:""}
+ <div id="oerr" class="sub" style="color:var(--coral);margin-top:6px"></div><div class="grid2" style="margin-top:12px"><button class="btn" data-act="guardarobs">Guardar</button><button class="btn alt" data-act="cerrar">Cancelar</button></div>`)}
+function guardarObs(){const n=($("#onota").value||"").trim();if(!n){$("#oerr").textContent="Escribe la observación.";return}
+ encolar({k:"obs",lid:uid(),user:S.user,cli:S.cli,fecha:hoy(),hora:hora(),t:Date.now(),nota:n});cerrar();go("cli")}
+
 // ----- Inventario del punto (vendedor) -----
 function vInv(){const c=cliente(S.cli);const cats=[...new Set(D.productos.map(p=>p.categoria))];if(!S.icat||!cats.includes(S.icat))S.icat=cats[0];
  const ps=D.productos.filter(p=>S.q?(p.nombre+" "+p.cod).toLowerCase().includes(S.q.toLowerCase()):p.categoria===S.icat);const ui=ultInv(c.id);const prev={};if(ui)ui.items.forEach(i=>prev[i.id]=i.q);
@@ -586,7 +601,7 @@ function pPedidos(){const f=S.pf??"nuevo";const ps=listaPedidos();const cnt=k=>k
  <button class="btn alt" data-p="copiarfac">Copiar para Excel</button><button class="btn alt" data-p="csvfac">Descargar Excel (CSV)</button></div>
  ${ps.map(p=>{const c=cliente(p.cli);const e=entregaDe(p.id);const ed=puedeEditar(p);return `<div class="ev"><div class="row sp" style="flex-wrap:wrap;gap:6px;align-items:flex-start">
  <label class="row" style="gap:10px;align-items:flex-start">${p.estado==="anulado"||p.fac==="facturado"?`<span style="width:20px"></span>`:`<input type="checkbox" class="psel" value="${esc(p.id)}" style="width:20px;height:20px;margin-top:3px">`}
- <span><span class="t">${esc(p.fecha)} ${esc(p.hora)}</span> · <button class="back" data-hcli="${p.cli}" style="padding:0;min-height:0">${esc(c.nombre)}</button> <span class="sub">NIT ${esc(c.nit)}</span><br><span class="sub">${esc(nomU(p.user))} · lista ${p.lista}${p.editado?" · corregido":""}${p.nota?" · "+esc(p.nota):""}${p.obs?`<br><b>Observaciones:</b> ${esc(p.obs)}`:""}</span></span></label>
+ <span><span class="t">${esc(p.fecha)} ${esc(p.hora)}</span> · <button class="back" data-hcli="${p.cli}" style="padding:0;min-height:0">${esc(c.nombre)}</button> <span class="sub">NIT ${esc(c.nit)}</span><br><span class="sub">${esc(nomU(p.user))} · lista ${p.lista}${p.editado?" · corregido":""}${p.nota?" · "+esc(p.nota):""}${p.obs?`<br><b>Observaciones:</b> ${esc(p.obs)}`:""}${(DB.obs||[]).filter(o=>o.cli===p.cli&&o.fecha===p.fecha).map(o=>`<br><b>Observación del cliente:</b> ${esc(o.nota)}`).join("")}</span></span></label>
  <span style="text-align:right"><b class="price">${cop(total(p.items))}</b><br>${p.estado==="anulado"?`<span class="pill no">Anulado</span>`:`<span class="pill ${p.fac==="nuevo"?"gr":p.fac==="no_facturar"?"no":""}">${esc(FAC[p.fac]||p.fac)}${p.fnum?" · "+esc(p.fnum):""}</span>`} <span class="pill gr">${e?(e.novedad?"Novedad":"Entregado"):"Por entregar"}</span></span></div>
  <div class="sub" style="margin:4px 0 0 30px">${p.items.map(i=>`${i.q} × ${esc((prod(i.id)||{}).nombre||"")}`).join(" · ")}</div>
  ${p.estado==="anulado"?"":`<div class="row" style="flex-wrap:wrap;gap:6px;margin:6px 0 0 30px">${ed?`<button class="btn alt" data-edped="${esc(p.id)}">Corregir</button>`:""}${p.fac!=="por_facturar"&&p.fac!=="facturado"?`<button class="btn" data-fac="por_facturar" data-fid="${esc(p.id)}">Por facturar</button>`:""}${p.fac!=="facturado"?`<button class="btn alt" data-fac="facturado" data-fid="${esc(p.id)}">Facturado</button>`:""}${p.fac==="nuevo"?`<button class="btn alt" data-fac="no_facturar" data-fid="${esc(p.id)}">No facturar</button>`:""}${p.fac!=="nuevo"&&p.fac!=="facturado"?`<button class="btn alt" data-fac="nuevo" data-fid="${esc(p.id)}">Volver a revisar</button>`:""}${ed?`<button class="btn warn" data-anped="${esc(p.id)}">Anular</button>`:""}</div>`}</div>`}).join("")||`<div class="sub" style="margin-top:8px">No hay pedidos en este estado.</div>`}</div>`;
