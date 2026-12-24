@@ -126,9 +126,10 @@ const total=items=>items.reduce((s,i)=>s+i.q*i.p,0);
 function who(){whoBar()}
 function go(v,extra){Object.assign(S,{view:v},extra||{});render();window.scrollTo(0,0)}
 function render(){$("#bar").hidden=true;if(!SES||SES.vencida)return login();if(!CACHE)return cargando();const u=U();if(!u||u.activo===false)return sinPerfil();who();
- if(u.rol==="vendedor")S.view==="inv"?vInv():S.view==="pedido"?vPedido():S.view==="cli"?vCliente():S.view==="ventas"?vVentas():vRuta();
+ if(S.view==="dia"&&u.rol!=="supervisor"&&DB.actOK)vDia();
+ else if(u.rol==="vendedor")S.view==="inv"?vInv():S.view==="pedido"?vPedido():S.view==="cli"?vCliente():S.view==="ventas"?vVentas():vRuta();
  else if(u.rol==="entregador")S.view==="entrega"?eDetalle():eLista();
- else S.editPed&&S.view==="pedido"?vPedido():S.tab==="pedidos"?pPedidos():S.tab==="clientes"?pClientes():S.tab==="visitas"?pVisitas():S.tab==="usuarios"?pUsuarios():S.tab==="cliente"?pCliente():sup();}
+ else S.editPed&&S.view==="pedido"?vPedido():S.tab==="pedidos"?pPedidos():S.tab==="clientes"?pClientes():S.tab==="actividades"?pActs():S.tab==="visitas"?pVisitas():S.tab==="usuarios"?pUsuarios():S.tab==="cliente"?pCliente():sup();}
 
 function vRuta(){const u=Object.assign({},U());u.rutas=u.rutas.filter(r=>RUTAS[r]);if(!u.rutas.length){$("#app").innerHTML=`<div class="phone"><div class="card">No tienes rutas asignadas. Pídele al administrador que te asigne una.</div></div>`;return}if(!u.rutas.includes(S.ruta))S.ruta=u.rutas[0];
  const cs=allC().filter(c=>c.ruta===S.ruta).sort((a,b)=>a.orden-b.orden);
@@ -343,7 +344,7 @@ async function subir(ruta,dataUrl){if(!dataUrl)return null;const[m,b64]=dataUrl.
 
 // Descarga todo lo necesario y lo deja guardado en el celular
 async function pull(){const since=new Date(Date.now()-62*864e5).toISOString();
- let[us,pr,pc,cl,pe,vi,en,ru,me,iv,dc,ob]=await Promise.all([
+ let[us,pr,pc,cl,pe,vi,en,ru,me,iv,dc,ob,ac]=await Promise.all([
   todo("/rest/v1/perfiles?select=id,nombre,rol,rutas,activo,usuario"),
   todo("/rest/v1/productos?select=id,codigo,nombre,categoria,iva&activo=eq.true&order=categoria,nombre"),
   todo("/rest/v1/precios?select=producto_id,lista,precio_sin_iva&order=producto_id,lista"),
@@ -355,7 +356,8 @@ async function pull(){const since=new Date(Date.now()-62*864e5).toISOString();
   opt("/rest/v1/mercadeo?select=local_id,id,usuario_id,cliente_id,foto_url,foto2_url,nota,creado&creado=gte."+since+"&order=creado,id"),
   opt("/rest/v1/inventario_punto?select=local_id,id,usuario_id,cliente_id,items,nota,creado&creado=gte."+since+"&order=creado,id"),
   opt("/rest/v1/clientes?select=id,descuento&descuento=gt.0"),
-  opt("/rest/v1/observaciones?select=local_id,id,usuario_id,cliente_id,nota,creado&creado=gte."+since+"&order=creado,id")]);
+  opt("/rest/v1/observaciones?select=local_id,id,usuario_id,cliente_id,nota,creado&creado=gte."+since+"&order=creado,id"),
+  opt("/rest/v1/actividades?select=local_id,usuario_id,tipo,detalle,inicio,fin,cantidad,hora_a_mano&inicio=gte."+since+"&order=inicio,id")]);
  if(!pe)pe=await todo("/rest/v1/pedidos?select=id,local_id,cliente_id,vendedor_id,lista_precio,estado,creado,nota,pedido_items(producto_id,cantidad,precio_unit)&creado=gte."+since+"&order=creado,id");
  const users=us.map(u=>({id:u.id,n:u.nombre,rol:u.rol==="admin"?"supervisor":u.rol,rolDB:u.rol,admin:u.rol==="admin",activo:u.activo!==false,usuario:u.usuario||"",rutas:(u.rutas||[]).map(Number)}));
  const precio={};pc.forEach(x=>{(precio[x.producto_id]=precio[x.producto_id]||[0,0,0,0,0])[x.lista-1]=+x.precio_sin_iva});
@@ -370,12 +372,14 @@ async function pull(){const since=new Date(Date.now()-62*864e5).toISOString();
  const mercadeo=(me||[]).map(m=>{const t=Date.parse(m.creado);return{id:m.local_id||"s"+m.id,user:m.usuario_id,cli:m.cliente_id,fecha:fechaDe(t),hora:horaDe(t),t,fotos:[m.foto_url,m.foto2_url].filter(Boolean),nota:m.nota||""}});
  const inv=(iv||[]).map(m=>{const t=Date.parse(m.creado);return{id:m.local_id||"s"+m.id,user:m.usuario_id,cli:m.cliente_id,fecha:fechaDe(t),hora:horaDe(t),t,items:m.items||[],nota:m.nota||""}});
  const obs=(ob||[]).map(m=>{const t=Date.parse(m.creado);return{id:m.local_id||"s"+m.id,user:m.usuario_id,cli:m.cliente_id,fecha:fechaDe(t),hora:horaDe(t),t,nota:m.nota||"",obs:true,fotos:[]}});
- CACHE={t:Date.now(),users,rutas,D:{productos,clientes},srv:{pedidos,visitas,entregas,mercadeo,inv,obs}};
+ // null = la tabla aún no existe en el servidor; un fallo pasajero conserva lo último descargado
+ const act=ac?ac.map(a=>({id:a.local_id,user:a.usuario_id,tipo:a.tipo,det:a.detalle||"",ini:Date.parse(a.inicio),fin:a.fin?Date.parse(a.fin):null,n:a.cantidad==null?null:+a.cantidad,corr:!!a.hora_a_mano})):(CACHE&&CACHE.srv.act)||null;
+ CACHE={t:Date.now(),users,rutas,D:{productos,clientes},srv:{pedidos,visitas,entregas,mercadeo,inv,obs,act}};
  if(!LS("mv-cache",CACHE)){CACHE.srv.pedidos=pedidos.filter(p=>p.t>Date.now()-35*864e5);LS("mv-cache",CACHE)}}
 
 // Une lo del servidor con lo que aún no se ha enviado
 function rebuild(){if(!CACHE)return;USERS=CACHE.users;RUTAS={};RMOD={};(CACHE.rutas||[]).forEach(r=>{RUTAS[r.id]=r.nombre;RMOD[r.id]=r.mod});D=JSON.parse(JSON.stringify(CACHE.D));const s=JSON.parse(JSON.stringify(CACHE.srv));
- const ll=LS("mv-lleg")||{};DB={pedidos:s.pedidos,todos:s.pedidos,visitas:s.visitas,entregas:s.entregas,mercadeo:s.mercadeo||[],inv:s.inv||[],obs:s.obs||[],llegadas:ll.l||{},geo:ll.g||{}};COLA.forEach(aplicar);refiltrar()}
+ const ll=LS("mv-lleg")||{};DB={pedidos:s.pedidos,todos:s.pedidos,visitas:s.visitas,entregas:s.entregas,mercadeo:s.mercadeo||[],inv:s.inv||[],obs:s.obs||[],act:s.act||[],actOK:!!s.act,llegadas:ll.l||{},geo:ll.g||{}};COLA.forEach(aplicar);refiltrar()}
 function refiltrar(){DB.pedidos=DB.todos.filter(p=>p.estado!=="anulado")}
 function aplicar(o){const c=o.id!=null?D.clientes.find(x=>x.id===o.id):null;
  if(o.k==="visita"){DB.visitas.push({id:o.lid,cli:o.cli,user:o.user,fecha:o.fecha,hora:o.hora,ini:o.ini,fin:o.fin,tipo:o.tipo,motivo:o.motivo});
@@ -387,6 +391,7 @@ function aplicar(o){const c=o.id!=null?D.clientes.find(x=>x.id===o.id):null;
  else if(o.k==="borrar"&&c)c.eliminado=true;
  else if(o.k==="restaurar"&&c)c.eliminado=false;
  else if(o.k==="mercadeo")DB.mercadeo.push({id:o.lid,user:o.user,cli:o.cli,fecha:o.fecha||"",hora:o.hora||"",t:o.t,fotos:o.fotos||[],nota:o.nota||""});
+ else if(o.k==="act"){const x={id:o.lid,user:o.user,tipo:o.tipo,det:o.det||"",ini:o.ini,fin:o.fin,n:o.n,corr:o.corr},i=DB.act.findIndex(a=>a.id===o.lid);if(i<0)DB.act.push(x);else DB.act[i]=x}
  else if(o.k==="obs")DB.obs.push({id:o.lid,user:o.user,cli:o.cli,fecha:o.fecha,hora:o.hora,t:o.t,nota:o.nota,obs:true,fotos:[]});
  else if(o.k==="inventario")DB.inv.push({id:o.lid,user:o.user,cli:o.cli,fecha:o.fecha,hora:o.hora,t:o.t,items:o.items,nota:o.nota||""});
  else if(o.k==="entrega"){DB.entregas.push({id:o.lid,ped:o.ped,user:o.user,fecha:o.fecha,hora:o.hora,t:o.t,cobro:o.cobro,novedad:o.novedad,firma:o.firma,foto:o.foto});const p=DB.todos.find(x=>x.id===o.ped);if(p)p.estado=o.novedad?"novedad":"entregado"}}
@@ -410,6 +415,7 @@ async function enviarOp(o){
   if(o.obs!=null)try{await rpc("editar_pedido_obs",{p_lid:o.ped,p_obs:o.obs})}catch(e){if(e.red)throw e;console.warn("Observaciones no guardadas",e.message)}}
  else if(o.k==="anular")await rpc("anular_pedido",{p_lid:o.ped,p_motivo:o.motivo||null});
  else if(o.k==="fact")await api("/rest/v1/pedidos?"+(/^s\d+$/.test(o.ped)?"id=eq."+o.ped.slice(1):"local_id=eq."+encodeURIComponent(o.ped)),{method:"PATCH",body:JSON.stringify(Object.assign({facturacion:o.fac,factura_num:o.num||null,facturado_en:o.fac==="facturado"?new Date(o.t||Date.now()).toISOString():null},o.nota!=null?{nota_admin:o.nota}:{}))});
+ else if(o.k==="act")await api("/rest/v1/actividades?on_conflict=local_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates"},body:JSON.stringify({local_id:o.lid,usuario_id:SES.uid,tipo:o.tipo,detalle:o.det,inicio:new Date(o.ini).toISOString(),fin:o.fin?new Date(o.fin).toISOString():null,cantidad:o.n,hora_a_mano:o.corr})});
  else if(o.k==="obs")await api("/rest/v1/observaciones?on_conflict=local_id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates"},body:JSON.stringify({local_id:o.lid,usuario_id:SES.uid,cliente_id:o.cli,nota:o.nota,creado:new Date(o.t).toISOString()})});
  else if(o.k==="inventario")await api("/rest/v1/inventario_punto?on_conflict=local_id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates"},body:JSON.stringify({local_id:o.lid,usuario_id:SES.uid,cliente_id:o.cli,items:o.items,nota:o.nota||null,creado:new Date(o.t).toISOString()})})}
 async function flush(){let n=0;while(COLA.length){n++;const o=COLA[0];try{await enviarOp(o)}catch(e){if(e.status&&e.status!==401&&e.status<500){FALL.push(Object.assign(o,{err:e.message}));COLA.shift();save();continue}throw e}COLA.shift();save()}return n}
@@ -421,7 +427,7 @@ async function sync(forzar){if(!SES||SES.vencida)return;if(NET.sync){NET.otra=tr
 
 function whoBar(){const w=$("#who");if(!w)return;if(!SES||SES.vencida||!CACHE){w.innerHTML="";return}const me=USERS.find(u=>u.id===S.user);if(!me){w.innerHTML="";return}
  const est=NET.sync?"Enviando…":COLA.length?COLA.length+" sin enviar"+(NET.msg?" · "+NET.msg:""):NET.msg||"Al día";
- w.innerHTML=(me.admin?[["","Panel"],["vendedor","Vendedor"],["entregador","Entregador"]].map(([m,l])=>`<button class="chip ${S.modo===m?"on":""}" data-modo="${m}">${l}</button>`).join(""):`<span class="chip on">${esc(me.n)}</span>`)
+ w.innerHTML=(me.admin?[["","Panel"],["vendedor","Vendedor"],["entregador","Entregador"]].map(([m,l])=>`<button class="chip ${S.modo===m?"on":""}" data-modo="${m}">${l}</button>`).join(""):`<span class="chip on">${esc(me.n)}</span>`)+chipDia()
   +`<button class="chip" data-act="sync" title="Actualizar" style="${COLA.length||!NET.ok?"border-color:var(--amber);color:var(--amber)":""}">${esc(est)}</button>`
   +(FALL.length?`<span class="chip" style="background:var(--coral);border-color:var(--coral)">${FALL.length} con error</span>`:"")
   +`<button class="chip" data-act="salir">Salir</button>`}
@@ -455,7 +461,7 @@ async function cargarFotos(){for(const im of document.querySelectorAll("img.thum
 .ev{border-top:1px solid var(--line);padding:12px 0}.ev:first-child{border-top:0}.ev .t{font-variant-numeric:tabular-nums;font-weight:600}.pill{display:inline-block;font-size:13px;padding:2px 8px;border-radius:999px;background:var(--lime);color:var(--g);font-weight:600}.pill.no{background:var(--coral);color:#fff}.pill.gr{background:var(--bg);color:var(--ink);font-weight:500}
 .chk{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.chk label{display:flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:6px 12px;min-height:40px}.chk input{width:18px;height:18px}
 .qin{width:64px;text-align:center;padding:8px}`;document.head.appendChild(st)})();
-function tabsBar(){return `<div class="tabs">${[["","Resumen"],["pedidos","Pedidos"+(DB.pedidos.filter(p=>p.fac==="nuevo").length?" ("+DB.pedidos.filter(p=>p.fac==="nuevo").length+" por revisar)":"")],["clientes","Clientes"],["visitas","Visitas e informes"],["usuarios","Usuarios y rutas"]].map(([k,l])=>`<button class="${(S.tab||"")===k||(k===""&&S.tab==="cliente")?"on":""}" data-tab="${k}">${l}</button>`).join("")}</div>`}
+function tabsBar(){return `<div class="tabs">${[["","Resumen"],["pedidos","Pedidos"+(DB.pedidos.filter(p=>p.fac==="nuevo").length?" ("+DB.pedidos.filter(p=>p.fac==="nuevo").length+" por revisar)":"")],["clientes","Clientes"],["actividades","Actividades"],["visitas","Visitas e informes"],["usuarios","Usuarios y rutas"]].map(([k,l])=>`<button class="${(S.tab||"")===k||(k===""&&S.tab==="cliente")?"on":""}" data-tab="${k}">${l}</button>`).join("")}</div>`}
 
 // ----- Visitas e informes del día -----
 function pVisitas(){const a=S.vdesde||hoy(),b=S.vhasta&&S.vhasta>=a?S.vhasta:a,uf=S.vuser||"";const rango=b!==a;const enR=x=>x>=a&&x<=b;
@@ -522,6 +528,7 @@ async function adminOp(fn,ok){const er=$("#uerr");if(er)er.textContent="Guardand
  try{await fn();cerrar();await sync(true);if(ok)modal(`<h3>${ok}</h3><button class="btn" data-act="cerrar" style="width:100%;margin-top:12px">Listo</button>`)}
  catch(e){const m=e.red?"Necesitas internet para hacer esto.":e.message;if(er)er.textContent=m;else modal(`<h3>No se pudo</h3><p class="sub">${esc(m)}</p><button class="btn alt" data-act="cerrar">Cerrar</button>`)}}
 function panelClick(d,t){
+ if(diaClick(d))return true;
  if(d.tab!==undefined){S.tab=d.tab;render();window.scrollTo(0,0);return true}
  if(d.hcli){if(!d.hcli)return true;S.tab="cliente";S.hcli=+d.hcli;render();return true}
  if(d.foto!==undefined&&t.tagName==="IMG"){if(t.src)modal(`<img class="big" src="${t.src}" alt=""><button class="btn alt" data-act="cerrar" style="width:100%;margin-top:12px">Cerrar</button>`);return true}
@@ -622,6 +629,83 @@ function pClientes(){const q=(S.cq||"").toLowerCase(),rf=S.cr||"";
  <div class="card">${cs.slice(0,300).map(c=>`<div class="prod"><div><div class="nm">${esc(c.nombre)}${c.nuevo?` <span class="pill gr">Por aprobar</span>`:""}</div><div class="sub">NIT ${esc(c.nit)} · ${esc(c.dir)} · Ruta ${c.ruta} · parada ${c.orden} · lista ${c.lista||1}${c.dcto?" · descuento "+c.dcto+"%":""}${c.tel?" · Tel. "+esc(c.tel):""}</div></div>
  <div class="row" style="flex-wrap:wrap;justify-content:flex-end;gap:6px">${S.cdel?`<button class="btn" data-res="${c.id}">Restaurar</button>`:`<button class="btn alt" data-hcli="${c.id}">Historial</button><button class="btn alt" data-ed="${c.id}">Editar</button><button class="btn warn" data-del="${c.id}">Eliminar</button>`}</div></div>`).join("")||`<div class="sub">No hay clientes con esa búsqueda.</div>`}</div>`;
  const i=$("#cq");i.oninput=()=>{S.cq=i.value;const k=i.selectionStart;pClientes();const n=$("#cq");n.focus();n.setSelectionRange(k,k)};$("#cr").onchange=e=>{S.cr=e.target.value;pClientes()}}
+
+// ===== Mi día: el empleado marca cada actividad en tiempo real; el administrador revisa el día =====
+const ACTS={entregar:{n:"Entregar",u:"clientes",u1:"cliente"},pedidos:{n:"Tomar pedidos",u:"clientes",u1:"cliente"},inventario:{n:"Hacer inventario",u:"productos",u1:"producto"},cobrar:{n:"Cobrar",u:"clientes",u1:"cliente"},almuerzo:{n:"Almuerzo",desc:true},otra:{n:"Otra actividad"}};
+const tAct=a=>ACTS[a.tipo]||ACTS.otra;
+const nomAct=a=>a.tipo==="otra"&&a.det?a.det:tAct(a).n;
+const cantAct=a=>a.n!=null&&tAct(a).u?a.n+" "+(a.n===1?tAct(a).u1:tAct(a).u):"";
+const abierta=user=>DB.act.filter(a=>a.user===user&&!a.fin).sort((a,b)=>a.ini-b.ini).pop();
+const actsDe=(user,fecha)=>DB.act.filter(a=>a.user===user&&fechaDe(a.ini)===fecha).sort((a,b)=>a.ini-b.ini);
+const guardarAct=a=>encolar({k:"act",lid:a.id,user:a.user,fecha:hoy(),hora:hora(),tipo:a.tipo,det:a.det||null,ini:a.ini,fin:a.fin||null,n:a.n??null,corr:!!a.corr});
+// Lo que quedó registrado en la app durante la actividad, para comparar con lo que escribió el empleado
+function enApp(a){const b=a.fin||Date.now(),en=t=>t>=a.ini&&t<=b;
+ if(a.tipo==="pedidos")return new Set(DB.pedidos.filter(p=>p.user===a.user&&en(p.t)).map(p=>p.cli)).size;
+ if(a.tipo==="entregar"){const es=DB.entregas.filter(e=>e.user===a.user&&en(e.t)&&!e.novedad);return new Set(es.map(e=>(DB.todos.find(p=>p.id===e.ped)||{cli:e.ped}).cli)).size}
+ return null}
+const reloj=ms=>{const s=Math.max(0,Math.floor(ms/1000)),p=n=>String(n).padStart(2,"0");return Math.floor(s/3600)+":"+p(Math.floor(s/60)%60)+":"+p(s%60)};
+const porUno=ms=>{const m=ms/6e4;return m>=10?dur(ms):m.toLocaleString("es-CO",{maximumFractionDigits:1})+" min"};
+(()=>{const st=document.createElement("style");st.textContent=`.enc{background:var(--g);color:#fff;border-radius:16px;padding:20px 14px;text-align:center;margin:12px 0}.enc b{display:block;font:700 clamp(48px,15vw,72px)/1.1 "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
+.acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.acts .btn{min-height:72px;font-size:17px}
+.tira{display:flex;height:34px;border-radius:8px;overflow:hidden;margin-top:12px;background:var(--bg)}.tira i{display:block;border-right:1px solid var(--card)}.tira .tr{background:var(--g2)}.tira .de{background:var(--line)}.tira .hu,.ley .hu{background:repeating-linear-gradient(45deg,var(--coral) 0 4px,transparent 4px 9px)}
+.ley{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute);margin-top:6px}.ley i{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:5px}`;document.head.appendChild(st)})();
+setInterval(()=>{const e=$("#dreloj");if(e)e.textContent=reloj(Date.now()-e.dataset.ini)},1000);
+
+function chipDia(){if(!DB.actOK||(U()||{}).rol==="supervisor")return"";const a=abierta(S.user);return `<button class="chip ${S.view==="dia"?"on":""}" data-dia="ver">${a?esc(nomAct(a))+" · "+dur(Date.now()-a.ini):"Mi día"}</button>`}
+
+function vDia(){const a=abierta(S.user),hs=actsDe(S.user,hoy()).filter(x=>x.fin).reverse();
+ $("#app").innerHTML=`<div class="phone"><button class="back" data-dia="volver">‹ Volver</button><h2 style="font-size:28px">Mi día</h2>
+ ${a?`<div class="enc"><div style="font-size:20px;font-weight:600">${esc(nomAct(a))}</div><b id="dreloj" data-ini="${a.ini}">${reloj(Date.now()-a.ini)}</b>Desde las ${hm(a.ini)}${fechaDe(a.ini)!==hoy()?" del "+esc(fechaDe(a.ini)):""}</div><button class="btn" data-dia="fin" style="width:100%;min-height:64px;font-size:20px">Terminar</button>`
+ :`<div class="sub" style="font-size:15px">Toca la actividad en el momento en que la empiezas.</div><div class="acts">${Object.entries(ACTS).map(([k,x])=>`<button class="btn ${x.desc||k==="otra"?"alt":""}" data-dia="ini" data-tipo="${k}">${x.n}</button>`).join("")}</div>`}
+ <div class="card" style="margin-top:16px"><h3>Lo que llevas hoy</h3>${hs.map(x=>`<div class="prod"><div><div class="nm">${esc(nomAct(x))}</div><div class="sub">${hm(x.ini)} a ${hm(x.fin)}${cantAct(x)?" · "+cantAct(x):""}</div></div><b>${dur(x.fin-x.ini)}</b></div>`).join("")||`<div class="sub" style="margin-top:6px">Todavía no has terminado ninguna actividad.</div>`}</div></div>`}
+
+function finAct(){const a=abierta(S.user);if(!a)return;const t=tAct(a),vieja=fechaDe(a.ini)!==hoy(),ap=enApp(a);
+ if(!t.u&&!vieja){guardarAct({...a,fin:Math.max(a.ini,Date.now())});render();return}
+ modal(`<h3>Terminar: ${esc(nomAct(a))}</h3>${vieja?`<label class="sub" style="display:block;margin-top:10px">Quedó abierta desde el ${esc(fechaDe(a.ini))} a las ${hm(a.ini)}. ¿A qué hora terminaste ese día?<input id="ahora" type="time"></label>`:""}
+ ${t.u?`<label class="sub" style="display:block;margin-top:10px">Cantidad de ${t.u}<input id="acant" inputmode="numeric" value="${ap||""}" style="font-size:28px;text-align:center"></label>${ap?`<div class="sub" style="margin-top:4px">En la app van ${ap}. Corrígelo si hiciste más.</div>`:""}`:""}
+ <div id="aerr" class="sub" style="color:var(--coral);margin-top:6px"></div><div class="grid2" style="margin-top:12px"><button class="btn" data-dia="finok" data-id="${esc(a.id)}">Guardar</button><button class="btn alt" data-act="cerrar">Seguir en esto</button></div>`);
+ const i=$("#ahora")||$("#acant");if(i)i.focus()}
+function finOk(id){const a=DB.act.find(x=>x.id===id);if(!a||a.fin){cerrar();render();return}const err=m=>{$("#aerr").textContent=m},c=$("#acant"),h=$("#ahora");let n=null,fin=Math.max(a.ini,Date.now()),corr=false;
+ if(h){if(!h.value)return err("Escribe la hora en que terminaste.");const d=new Date(a.ini),[hh,mm]=h.value.split(":");d.setHours(+hh,+mm,59,0);fin=+d;corr=true;if(fin<a.ini)return err("Esa hora es antes de empezar ("+hm(a.ini)+").")}
+ if(c){const v=c.value.trim();if(!/^\d+$/.test(v))return err("Escribe la cantidad en números. Si no hiciste ninguno, pon 0.");n=+v}
+ guardarAct({...a,fin,n,corr});cerrar();render()}
+
+function diaClick(d){const q=d.dia;if(!q)return false;
+ if(q==="ver"){if(S.view!=="dia")S.dv=S.view;go("dia")}
+ else if(q==="volver")go(S.dv||"ruta");
+ else if(q==="ini"){if(abierta(S.user)){render();return true}
+  if(d.tipo==="otra"){modal(`<h3>¿Qué vas a hacer?</h3><input id="adet" maxlength="80" placeholder="Ej. cargar el carro, ir al banco" style="margin-top:10px"><div id="aerr" class="sub" style="color:var(--coral);margin-top:6px"></div><div class="grid2" style="margin-top:12px"><button class="btn" data-dia="otraok">Empezar</button><button class="btn alt" data-act="cerrar">Cancelar</button></div>`);$("#adet").focus()}
+  else{guardarAct({id:uid(),user:S.user,tipo:d.tipo,ini:Date.now()});render()}}
+ else if(q==="otraok"){const v=$("#adet").value.trim();if(!v){$("#aerr").textContent="Escribe qué vas a hacer.";return true}cerrar();if(!abierta(S.user))guardarAct({id:uid(),user:S.user,tipo:"otra",det:v,ini:Date.now()});render()}
+ else if(q==="fin")finAct();
+ else if(q==="finok")finOk(d.id);
+ else if(q==="hoy"||q==="ayer"){const y=new Date();y.setDate(y.getDate()-1);S.adia=q==="hoy"?hoy():fechaDe(y);render()}
+ else if(q==="copiar"){const b=document.querySelector('[data-dia="copiar"]');navigator.clipboard?.writeText(textoDia(S.adia||hoy())).then(()=>{b.textContent="Copiado"},()=>{b.textContent="No se pudo copiar"})}
+ return true}
+
+// Arma la línea del día de una persona: actividades y espacios sin registrar
+function lineaDia(user,f){const as=actsDe(user,f),es=f===hoy(),out=[];let prev=null;
+ as.forEach(a=>{const fin=a.fin||(es?Date.now():a.ini);if(prev!=null&&a.ini-prev>=6e4)out.push({hueco:true,ini:prev,fin:a.ini});out.push({a,ini:a.ini,fin});prev=Math.max(prev??0,fin)});
+ const sum=q=>out.filter(q).reduce((s,x)=>s+x.fin-x.ini,0);
+ return{out,ult:prev,libre:es&&as.length&&as.every(a=>a.fin)?prev:null,trab:sum(x=>x.a&&!tAct(x.a).desc),desc:sum(x=>x.a&&tAct(x.a).desc),hueco:sum(x=>x.hueco)}}
+function filaDia(x){if(x.hueco)return{n:"Sin registrar",s:"",r:dur(x.fin-x.ini)};const a=x.a,ap=enApp(a);const s=[cantAct(a)];
+ if(a.fin&&a.n>0)s.push(porUno((a.fin-a.ini)/a.n)+" por "+tAct(a).u1);if(a.fin&&ap!=null&&ap!==a.n)s.push("en la app quedaron "+ap);if(a.corr)s.push("hora final escrita después");
+ return{n:nomAct(a),s:s.filter(Boolean).join(" · "),r:a.fin?dur(x.fin-x.ini):f0(a)}}
+const f0=a=>fechaDe(a.ini)===hoy()?"En curso · "+dur(Date.now()-a.ini):"No marcó el final";
+const horasDe=x=>hm(x.ini)+(x.a&&!x.a.fin?"":" a "+hm(x.fin));
+const conActs=f=>USERS.filter(u=>actsDe(u.id,f).length);
+function textoDia(f){return "Actividades del "+f+"\n"+conActs(f).map(u=>{const l=lineaDia(u.id,f);return "\n"+u.n+": "+dur(l.trab)+" en actividades, "+dur(l.hueco)+" sin registrar\n"+l.out.map(x=>{const r=filaDia(x);return "- "+horasDe(x)+": "+r.n+" ("+r.r+")"+(r.s?" · "+r.s:"")}).join("\n")}).join("\n")}
+function promedios(){const d=Date.now()-14*864e5,m={};DB.act.filter(a=>a.fin&&a.ini>=d&&!tAct(a).desc).forEach(a=>{const k=JSON.stringify([nomAct(a).toLowerCase(),a.user]);const x=m[k]||(m[k]={n:nomAct(a),u:a.user,u1:tAct(a).u1,v:0,t:0,q:0,tq:0});x.v++;x.t+=a.fin-a.ini;if(a.n>0){x.q+=a.n;x.tq+=a.fin-a.ini}});
+ return Object.values(m).sort((a,b)=>a.n.localeCompare(b.n)||nomU(a.u).localeCompare(nomU(b.u)))}
+function pActs(){const f=S.adia||hoy(),us=conActs(f),pr=promedios();
+ $("#app").innerHTML=tabsBar()+(DB.actOK?`<div class="row" style="flex-wrap:wrap;gap:8px;align-items:flex-end"><label class="sub">Día<input type="date" id="adia" value="${esc(f)}" style="width:auto"></label><button class="btn alt" data-dia="hoy">Hoy</button><button class="btn alt" data-dia="ayer">Ayer</button>${us.length?`<button class="btn alt" data-dia="copiar">Copiar resumen</button>`:""}</div>
+ ${us.map(u=>{const l=lineaDia(u.id,f),i0=l.out[0].ini,tot=Math.max(1,l.ult-i0);return `<div class="card" style="margin-top:16px"><h3>${esc(u.n)}</h3>${l.libre&&Date.now()-l.libre>=6e4?`<div class="sub">Sin actividad en curso desde las ${hm(l.libre)}</div>`:""}
+ <div class="figs"><div class="fig1"><span class="sub">En actividades</span><b>${dur(l.trab)}</b></div><div class="fig1"><span class="sub">Almuerzo</span><b>${dur(l.desc)}</b></div><div class="fig1"><span class="sub">Sin registrar</span><b>${dur(l.hueco)}</b></div></div>
+ <div class="tira">${l.out.map(x=>`<i class="${x.hueco?"hu":tAct(x.a).desc?"de":"tr"}" style="width:${((x.fin-x.ini)/tot*100).toFixed(2)}%"></i>`).join("")}</div><div class="ley"><span>${hm(i0)} a ${hm(l.ult)}</span><span><i style="background:var(--g2)"></i>Actividad</span><span><i style="background:var(--line)"></i>Almuerzo</span><span><i class="hu"></i>Sin registrar</span></div>
+ ${l.out.map(x=>{const r=filaDia(x);return `<div class="prod"><div><div class="nm" ${x.hueco?`style="color:var(--coral)"`:""}>${esc(r.n)}</div><div class="sub">${horasDe(x)}${r.s?" · "+esc(r.s):""}</div></div><b>${esc(r.r)}</b></div>`}).join("")}</div>`}).join("")||`<div class="card" style="margin-top:16px"><div class="sub">Nadie ha marcado actividades este día. El empleado las marca en el botón "Mi día", arriba en su pantalla.</div></div>`}
+ <div class="card" style="margin-top:16px"><h3>Cuánto se demoran, últimos 14 días</h3><div class="sub">Con estos promedios reales se define después el tiempo estimado de cada actividad.</div>${pr.length?pr.map(x=>`<div class="prod"><div><div class="nm">${esc(x.n)}</div><div class="sub">${esc(nomU(x.u))} · ${x.v} ${x.v===1?"vez":"veces"} · ${dur(x.t)} en total</div></div><b style="text-align:right">${x.q?porUno(x.tq/x.q)+`<div class="sub" style="font-weight:400">por ${x.u1}</div>`:dur(x.t/x.v)+`<div class="sub" style="font-weight:400">por vez</div>`}</b></div>`).join(""):`<div class="sub" style="margin-top:8px">Todavía no hay actividades terminadas.</div>`}</div>`
+ :`<div class="card"><h3>Falta activar las actividades</h3><div class="sub" style="margin-top:6px">Hay que crear la tabla en Supabase una sola vez (archivo 010_actividades.sql). Después toca "Actualizar datos" en el Resumen.</div></div>`);
+ const i=$("#adia");if(i)i.onchange=e=>{S.adia=e.target.value||hoy();pActs()}}
 
 
 if(SES)S.user=SES.uid;rebuild();render();sync(true);setInterval(()=>sync(),60000);addEventListener("online",()=>sync(true));
